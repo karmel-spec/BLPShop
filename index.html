@@ -1973,7 +1973,10 @@ async function seedFromCalendar(seededKey){
     const q=new URLSearchParams({fn:"calevents",key:"pianoman",cal:ME,from:mon.toISOString(),to:sat.toISOString()});
     const j=await (await fetch(`${CONFIG.STORE_MAP_BRIDGE}?${q}`,{redirect:"follow"})).json();
     if(!j||!j.ok) return;   // try again next time the form opens
-    const items=getItems(), have=new Set(items.map(i=>i.piano));
+    // a form opened before this change already holds last week's carry-overs:
+    // the untouched ones go (no status picked, nothing typed)
+    const items=getItems().filter(i=>!(i.src==="carried from last week"&&i.status==="todo"&&!String(i.notes||"").trim()&&!String(i.hours||"").trim()));
+    const have=new Set(items.map(i=>i.piano));
     const bySerial=new Map();
     (j.events||[]).filter(ev=>!ev.allDay).sort((a,b)=>String(a.start).localeCompare(String(b.start))).forEach(ev=>{
       const p=calPiano(ev.title); if(!p) return;
@@ -1993,9 +1996,13 @@ async function seedFromCalendar(seededKey){
 function seedItems(){
   // seed from last week's carry-overs, once per week per tech
   if(!ME) return;
+  if(calSeedOn()){   // tuners: this week's calendar, no carry-overs — its own flag, so a week
+    const calKey=itemsKey()+".calseeded";   // seeded the old way still fills from the calendar once
+    if(!localStorage.getItem(calKey)) seedFromCalendar(calKey);
+    return;
+  }
   const seededKey=itemsKey()+".seeded";
   if(localStorage.getItem(seededKey)) return;
-  if(calSeedOn()){ seedFromCalendar(seededKey); return; }   // tuners: this week's calendar, no carry-overs
   const prev=new Date(reportFri()); prev.setDate(prev.getDate()-7);
   const last=DATA.entries.find(e=>e.tech===ME&&weekKeyOf(e.date)===weekKeyOf(iso(prev)));
   const items=getItems();
