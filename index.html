@@ -1980,16 +1980,30 @@ async function seedFromCalendar(seededKey){
     // he added by hand stays
     const items=getItems().filter(i=>i.src==="added by hand"||!(i.status==="todo"&&!String(i.notes||"").trim()&&!String(i.hours||"").trim()));
     const have=new Set(items.map(i=>i.piano));
+    // each piano is tagged Tuning or Hardware queue (Mark 11/30) — tunings from
+    // the calendar, hardware from his Hardware Queue taps that week (plus any
+    // calendar block that names hardware work, like "Emerson 67052 plate screws")
+    const kindOf=w=>/tun/i.test(w)?"Tuning":/plate screw|hardware|buff|plating|pedal|hinge/i.test(w)?"Hardware queue":"";
     const bySerial=new Map();
+    const add=(k,label,kind,when)=>{
+      const it=bySerial.get(k);
+      if(!it){ bySerial.set(k,{id:Date.now()+Math.random(),piano:label,kind,notes:"",hours:"",status:"todo",src:(kind?kind+" · ":"")+when}); return; }
+      if(kind&&!String(it.kind||"").split(" + ").includes(kind)) it.kind=it.kind?`${it.kind} + ${kind}`:kind;
+      it.src=(it.kind?it.kind+" · ":"")+String(it.src).replace(/^(Tuning|Hardware queue)( \+ (Tuning|Hardware queue))? · /,"")+`; ${when}`;
+    };
+    const dayOf=d=>new Date(d).toLocaleDateString("en-US",{weekday:"short",month:"numeric",day:"numeric"});
     (j.events||[]).filter(ev=>!ev.allDay).sort((a,b)=>String(a.start).localeCompare(String(b.start))).forEach(ev=>{
       const p=calPiano(ev.title); if(!p) return;
-      const day=new Date(ev.start).toLocaleDateString("en-US",{weekday:"short",month:"numeric",day:"numeric"});
-      const when=day+(p.work?` · ${p.work}`:"");
-      const k=p.serial.toLowerCase();
-      if(bySerial.has(k)) bySerial.get(k).src+=`; ${when}`;
-      else bySerial.set(k,{id:Date.now()+Math.random(),piano:p.label,notes:"",hours:"",status:"todo",src:`on your calendar: ${when}`});
+      add(p.serial.toLowerCase(),p.label,kindOf(p.work),dayOf(ev.start)+(p.work?` · ${p.work}`:""));
     });
-    bySerial.forEach(it=>{ if(!have.has(it.piano)) items.push(it); });
+    try{
+      const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+      const q2=new URLSearchParams({key:"pianoman",marks:"1",from:ymd(mon),to:ymd(fri),who:ME});
+      const hj=await (await fetch(`https://blpsalesapp.netlify.app/.netlify/functions/buffing-list?${q2}`)).json();
+      (hj&&hj.marks||[]).forEach(m=>add(String(m.serial).toLowerCase(),m.label||m.serial,"Hardware queue",dayOf(m.day+"T12:00")+` · ${m.what}`));
+    }catch(e){ /* the calendar pianos still fill */ }
+    // a piano he already worked on keeps his status and notes — it just gains the tag
+    bySerial.forEach(it=>{ const ex=items.find(i=>i.piano===it.piano); if(!ex) items.push(it); else if(!ex.kind){ ex.kind=it.kind; ex.src=it.src; } });
     localStorage.setItem(seededKey,"1");
     setItems(items);
     renderReportForm();
@@ -2000,7 +2014,7 @@ function seedItems(){
   // seed from last week's carry-overs, once per week per tech
   if(!ME) return;
   if(calSeedOn()){   // tuners: this week's calendar, no carry-overs — its own flag, so a week
-    const calKey=itemsKey()+".calseeded2";   // seeded the old way still fills from the calendar once (v2: 11/30 rerun)
+    const calKey=itemsKey()+".calseeded3";   // seeded the old way still fills from the calendar once (v3: 11/30 Tuning / Hardware queue tags)
     if(!localStorage.getItem(calKey)) seedFromCalendar(calKey);
     return;
   }
@@ -2173,7 +2187,7 @@ function composeText(){
     const days=it.status!=="done"&&parseFloat(it.days)>=0&&it.days!==""?` (${parseFloat(it.days)} day${parseFloat(it.days)===1?"":"s"} to finish)`:"";
     const st=it.status==="done"?"DONE":it.status==="part"?"PARTLY DONE":it.status==="carry"?"CONTINUE NEXT WEEK":"NOT STARTED";
     const notes=String(it.notes||"").replace(/\s*\n+\s*/g," ").trim();
-    return `${it.piano} — ${st}${days}${notes?` — ${notes}`:""}`;
+    return `${it.piano}${it.kind?` (${it.kind})`:""} — ${st}${days}${notes?` — ${notes}`:""}`;
   });
   const extra=($("#extraNotes").value||"").trim();
   return [lines.join("\n"),extra].filter(Boolean).join("\n\n");
