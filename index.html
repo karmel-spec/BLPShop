@@ -1975,7 +1975,10 @@ async function seedFromCalendar(seededKey){
     if(!j||!j.ok) return;   // try again next time the form opens
     // a form opened before this change already holds last week's carry-overs:
     // the untouched ones go (no status picked, nothing typed)
-    const items=getItems().filter(i=>!(i.src==="carried from last week"&&i.status==="todo"&&!String(i.notes||"").trim()&&!String(i.hours||"").trim()));
+    // the untouched ones go — carried, picked from a recent report or left
+    // from an earlier calendar fill (no status picked, nothing typed); a piano
+    // he added by hand stays
+    const items=getItems().filter(i=>i.src==="added by hand"||!(i.status==="todo"&&!String(i.notes||"").trim()&&!String(i.hours||"").trim()));
     const have=new Set(items.map(i=>i.piano));
     const bySerial=new Map();
     (j.events||[]).filter(ev=>!ev.allDay).sort((a,b)=>String(a.start).localeCompare(String(b.start))).forEach(ev=>{
@@ -1997,7 +2000,7 @@ function seedItems(){
   // seed from last week's carry-overs, once per week per tech
   if(!ME) return;
   if(calSeedOn()){   // tuners: this week's calendar, no carry-overs — its own flag, so a week
-    const calKey=itemsKey()+".calseeded";   // seeded the old way still fills from the calendar once
+    const calKey=itemsKey()+".calseeded2";   // seeded the old way still fills from the calendar once (v2: 11/30 rerun)
     if(!localStorage.getItem(calKey)) seedFromCalendar(calKey);
     return;
   }
@@ -2075,7 +2078,8 @@ function renderReportForm(){
   const mine=DATA.entries.filter(e=>e.tech===ME&&e.date).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,10);
   const seen=new Map();
   const doneNow=ME?doneKeys(ME):new Set();   // finished pianos aren't offered again (Walter 10/14)
-  mine.forEach(e=>extractPianos(e.text).forEach(p=>{ if(p.serial&&!seen.has(p.label)&&!doneNow.has(pianoKey(p))) seen.set(p.label,p); }));
+  // a tuner's past reports are one-off tunings, not open jobs (Mark 11/30): no history chips
+  if(!calSeedOn()) mine.forEach(e=>extractPianos(e.text).forEach(p=>{ if(p.serial&&!seen.has(p.label)&&!doneNow.has(pianoKey(p))) seen.set(p.label,p); }));
   const items=getItems();
   const inItems=new Set(items.map(i=>i.piano));
   const chips=[...seen.values()].slice(0,8);
