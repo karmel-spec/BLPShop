@@ -1966,20 +1966,19 @@ function calPiano(title){
   return {label:`${m[1].trim()} ${m[2]}`,serial:m[2],work};
 }
 async function seedFromCalendar(seededKey){
-  if(seedFromCalendar.busy) return;
+  // another week's fill still running: try this one again in a moment
+  if(seedFromCalendar.busy){ if(seedItems.calDone) delete seedItems.calDone[seededKey]; setTimeout(()=>renderReportForm(),2500); return; }
   seedFromCalendar.busy=true;
+  // the week is pinned NOW (Korban 11/30, 113026greenhalgh08): the calendar
+  // answer arrives seconds later, and reading the week again then could file
+  // one week's pianos under another (a report sent meanwhile moves the form on)
+  const fri=reportFri(), weekKey=itemsKey();
   try{
-    const fri=reportFri(), mon=mondayOf(fri), sat=new Date(fri); sat.setDate(sat.getDate()+1);
+    const mon=mondayOf(fri), sat=new Date(fri); sat.setDate(sat.getDate()+1);
     const q=new URLSearchParams({fn:"calevents",key:"pianoman",cal:ME,from:mon.toISOString(),to:sat.toISOString()});
     const j=await (await fetch(`${CONFIG.STORE_MAP_BRIDGE}?${q}`,{redirect:"follow"})).json();
     if(!j||!j.ok) return;   // try again next time the form opens
-    // a form opened before this change already holds last week's carry-overs:
-    // the untouched ones go (no status picked, nothing typed)
-    // the untouched ones go — carried, picked from a recent report or left
-    // from an earlier calendar fill (no status picked, nothing typed); a piano
-    // he added by hand stays
-    const items=getItems().filter(i=>i.src==="added by hand"||!(i.status==="todo"&&!String(i.notes||"").trim()&&!String(i.hours||"").trim()));
-    const have=new Set(items.map(i=>i.piano));
+    let saved=[]; try{ saved=JSON.parse(localStorage.getItem(weekKey))||[]; }catch(e){}
     // each piano is tagged Tuning or Hardware queue (Mark 11/30) — tunings from
     // the calendar, hardware from his Hardware Queue taps that week (plus any
     // calendar block that names hardware work, like "Emerson 67052 plate screws")
@@ -2002,20 +2001,28 @@ async function seedFromCalendar(seededKey){
       const hj=await (await fetch(`https://blpsalesapp.netlify.app/.netlify/functions/buffing-list?${q2}`)).json();
       (hj&&hj.marks||[]).forEach(m=>add(String(m.serial).toLowerCase(),m.label||m.serial,"Hardware queue",dayOf(m.day+"T12:00")+` · ${m.what}`));
     }catch(e){ /* the calendar pianos still fill */ }
-    // a piano he already worked on keeps his status and notes — it just gains the tag
-    bySerial.forEach(it=>{ const ex=items.find(i=>i.piano===it.piano); if(!ex) items.push(it); else if(!ex.kind){ ex.kind=it.kind; ex.src=it.src; } });
+    // THIS week's pianos only: a saved piano that isn't on this week's calendar
+    // or Hardware Queue marks goes (last week's, an older fill), unless he added
+    // it by hand; one that is keeps his status and notes and takes the tag
+    const items=saved.filter(i=>i.src==="added by hand");
+    bySerial.forEach(it=>{
+      const ex=saved.find(i=>i.src!=="added by hand"&&i.piano===it.piano);
+      items.push(ex?{...ex,kind:it.kind,src:it.src}:it);
+    });
+    localStorage.setItem(weekKey,JSON.stringify(items));
     localStorage.setItem(seededKey,"1");
-    setItems(items);
-    renderReportForm();
+    if(itemsKey()===weekKey){ markSaved(); renderMyWeek(); renderWorkItems(); renderReportForm(); }
   }catch(e){ /* offline — the form still takes pianos by hand */ }
   finally{ seedFromCalendar.busy=false; }
 }
 function seedItems(){
   // seed from last week's carry-overs, once per week per tech
   if(!ME) return;
-  if(calSeedOn()){   // tuners: this week's calendar, no carry-overs — its own flag, so a week
-    const calKey=itemsKey()+".calseeded3";   // seeded the old way still fills from the calendar once (v3: 11/30 Tuning / Hardware queue tags)
-    if(!localStorage.getItem(calKey)) seedFromCalendar(calKey);
+  if(calSeedOn()){   // tuners: this week's calendar, no carry-overs — checked against the
+    // calendar once each time the app opens (per week), so the list always matches the week shown
+    const calKey=itemsKey()+".calseeded";
+    seedItems.calDone=seedItems.calDone||{};
+    if(!seedItems.calDone[calKey]){ seedItems.calDone[calKey]=1; seedFromCalendar(calKey); }
     return;
   }
   const seededKey=itemsKey()+".seeded";
@@ -2239,6 +2246,8 @@ $("#submitBtn").onclick=async()=>{
     $("#copyBtn").hidden=true;
     $("#submitNotice").innerHTML=`<div class="notice ok">${t(out.duplicate?"submitted_dup":out.updated?"submitted_upd":"submitted_ok",fmtShort(iso(reportFri())))}</div>`;
     if(!out.duplicate&&!out.updated) DATA.entries.push({tech:ME,date:iso(reportFri()),week:null,year:new Date().getFullYear(),gid:"live",text});
+    // a calendar-seeded tech whose form was on a missed week moves on to this week now
+    if(calSeedOn()&&!out.duplicate&&!out.updated) setTimeout(()=>renderReportForm(),1500);
   }catch(e){
     $("#copyBtn").hidden=false;   // the fallback appears only now, next to the error that explains it
     const msg=e&&e.name==="AbortError"?t("submit_slow"):t("submit_fail",esc(String(e.message||e)));
