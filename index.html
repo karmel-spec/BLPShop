@@ -1945,24 +1945,25 @@ function markSaved(){ $("#draftStatus").textContent=t("draft_saved",new Date().t
    carries a serial: "Tuning: <summary> #<serial> — Korban …" (in-store
    tuning calendar) or "<Brand> <serial> - <work>" (the weekly plan).
    Buffing, cleaning, building and other non-piano blocks have none. */
-const CAL_SERIAL_RE=/^(?:tuning:\s*)?([A-Za-z][A-Za-z.&' ]*?)\s+([A-Za-z]{0,3}\d{4,9}[A-Za-z]?)(?=\s|$)/i;
+const CAL_SERIAL_RE=/^(?:tuning:?\s*)?([A-Za-z][A-Za-z.&' ]*?)\s+([A-Za-z]{0,3}\d{4,9}[A-Za-z]?)(?=\s|$)/i;
 function calPiano(title){
   const t=String(title||"").trim();
   if(!t||/^no tuning/i.test(t)) return null;
   let m=/#\s*([A-Za-z0-9-]{3,})/.exec(t);
   if(m){
-    const summary=t.replace(/^tuning:\s*/i,"").split("#")[0];
+    const summary=t.replace(/^tuning:?\s*/i,"").split("#")[0];
     const ex=extractPianos(summary)[0];
     // brand = the words before the model / size ("A. Geyer GG-160 / 5'3\"" → "A. Geyer"),
     // minus a trailing type word ("Grinnell Bros Spinet" → "Grinnell Bros")
     const words=[]; for(const w of summary.replace(/^\s*\d{4}\s+/,"").split(/\s+/)){ if(!w||/\d|\//.test(w)) break; words.push(w); }
     while(words.length>1&&/^(grand|baby|spinet|upright|console|studio|model|player|vertical)$/i.test(words[words.length-1])) words.pop();
     const brand=ex?ex.brand:(words.join(" ")||"Piano");
-    return {label:`${brand} ${m[1]}`,serial:m[1],work:/^tuning:/i.test(t)?"Tuning":""};
+    return {label:`${brand} ${m[1]}`,serial:m[1],work:/^tuning\b/i.test(t)?"Tuning":""};
   }
   m=CAL_SERIAL_RE.exec(t);
   if(!m) return null;
-  const work=t.slice(m[0].length).replace(/^\s*[-–—:]\s*/,"").trim()||(/^tuning:/i.test(t)?"Tuning":"");
+  // "— Korban Greenhalgh" at the end is the tech's name, not the work
+  const work=t.slice(m[0].length).replace(/\s*—\s*[A-Z][a-z]+(\s+[A-Z][a-z]+)?\s*$/,"").replace(/^\s*[-–—:]\s*/,"").trim()||(/^tuning\b/i.test(t)?"Tuning":"");
   return {label:`${m[1].trim()} ${m[2]}`,serial:m[2],work};
 }
 async function seedFromCalendar(seededKey){
