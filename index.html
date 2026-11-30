@@ -881,9 +881,24 @@ const iso = (d) => d.toISOString().slice(0,10);
 // Sat/Sun always meant next week, so a report written over the weekend for the
 // week just worked (Korban's Hailun tunings, 11/14–15) was saved and filed as the
 // following week's; and on Friday the finished week reopened with its pianos.
+/* Calendar-seeded reporters (Mark 11/30): a tuner's week is a string of
+   two-hour blocks, not weeks-long phases, so last week's carry-overs mean
+   nothing — the report fills from the pianos on HIS CALENDAR that week. And
+   Mon–Thu, a calendar-seeded tech whose previous week has no report on file
+   reports that week first (Korban, Thanksgiving week 11/23–27, filed 11/30). */
+const CAL_SEED_TECHS=["korban"];
+const calSeedOn=()=>CAL_SEED_TECHS.includes(String((typeof ME!=="undefined"&&ME)||"").trim().split(/\s+/)[0].toLowerCase());
 function reportFri(){
   const day=new Date().getDay();
-  if(day>=1 && day<=4) return thisFriday();
+  if(day>=1 && day<=4){
+    const tf=thisFriday();
+    if(calSeedOn() && DATA && DATA.live){
+      const prev=new Date(tf); prev.setDate(prev.getDate()-7);
+      const pwk=weekKeyOf(iso(prev));
+      if(!(DATA.entries||[]).some(e=>e.tech===ME&&weekKeyOf(e.date)===pwk)) return prev;
+    }
+    return tf;
+  }
   const fri=reportFriday();   // Friday of the week that is ending (today on a Friday)
   const wk=weekKeyOf(iso(fri));
   if(!ME || !(DATA.entries||[]).some(e=>e.tech===ME&&weekKeyOf(e.date)===wk)) return fri;
@@ -1925,11 +1940,62 @@ function getItems(){ try{ return JSON.parse(localStorage.getItem(itemsKey()))||[
 function setItems(items){ localStorage.setItem(itemsKey(),JSON.stringify(items)); markSaved(); renderMyWeek(); renderWorkItems(); }
 function markSaved(){ $("#draftStatus").textContent=t("draft_saved",new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})); }
 
+/* The pianos on a calendar-seeded tech's calendar for the report week
+   (Mon–Fri), one item per piano in time order. A block counts when its title
+   carries a serial: "Tuning: <summary> #<serial> — Korban …" (in-store
+   tuning calendar) or "<Brand> <serial> - <work>" (the weekly plan).
+   Buffing, cleaning, building and other non-piano blocks have none. */
+const CAL_SERIAL_RE=/^(?:tuning:\s*)?([A-Za-z][A-Za-z.&' ]*?)\s+([A-Za-z]{0,3}\d{4,9}[A-Za-z]?)(?=\s|$)/i;
+function calPiano(title){
+  const t=String(title||"").trim();
+  if(!t||/^no tuning/i.test(t)) return null;
+  let m=/#\s*([A-Za-z0-9-]{3,})/.exec(t);
+  if(m){
+    const summary=t.replace(/^tuning:\s*/i,"").split("#")[0];
+    const ex=extractPianos(summary)[0];
+    // brand = the words before the model / size ("A. Geyer GG-160 / 5'3\"" → "A. Geyer"),
+    // minus a trailing type word ("Grinnell Bros Spinet" → "Grinnell Bros")
+    const words=[]; for(const w of summary.replace(/^\s*\d{4}\s+/,"").split(/\s+/)){ if(!w||/\d|\//.test(w)) break; words.push(w); }
+    while(words.length>1&&/^(grand|baby|spinet|upright|console|studio|model|player|vertical)$/i.test(words[words.length-1])) words.pop();
+    const brand=ex?ex.brand:(words.join(" ")||"Piano");
+    return {label:`${brand} ${m[1]}`,serial:m[1],work:/^tuning:/i.test(t)?"Tuning":""};
+  }
+  m=CAL_SERIAL_RE.exec(t);
+  if(!m) return null;
+  const work=t.slice(m[0].length).replace(/^\s*[-–—:]\s*/,"").trim()||(/^tuning:/i.test(t)?"Tuning":"");
+  return {label:`${m[1].trim()} ${m[2]}`,serial:m[2],work};
+}
+async function seedFromCalendar(seededKey){
+  if(seedFromCalendar.busy) return;
+  seedFromCalendar.busy=true;
+  try{
+    const fri=reportFri(), mon=mondayOf(fri), sat=new Date(fri); sat.setDate(sat.getDate()+1);
+    const q=new URLSearchParams({fn:"calevents",key:"pianoman",cal:ME,from:mon.toISOString(),to:sat.toISOString()});
+    const j=await (await fetch(`${CONFIG.STORE_MAP_BRIDGE}?${q}`,{redirect:"follow"})).json();
+    if(!j||!j.ok) return;   // try again next time the form opens
+    const items=getItems(), have=new Set(items.map(i=>i.piano));
+    const bySerial=new Map();
+    (j.events||[]).filter(ev=>!ev.allDay).sort((a,b)=>String(a.start).localeCompare(String(b.start))).forEach(ev=>{
+      const p=calPiano(ev.title); if(!p) return;
+      const day=new Date(ev.start).toLocaleDateString("en-US",{weekday:"short",month:"numeric",day:"numeric"});
+      const when=day+(p.work?` · ${p.work}`:"");
+      const k=p.serial.toLowerCase();
+      if(bySerial.has(k)) bySerial.get(k).src+=`; ${when}`;
+      else bySerial.set(k,{id:Date.now()+Math.random(),piano:p.label,notes:"",hours:"",status:"todo",src:`on your calendar: ${when}`});
+    });
+    bySerial.forEach(it=>{ if(!have.has(it.piano)) items.push(it); });
+    localStorage.setItem(seededKey,"1");
+    setItems(items);
+    renderReportForm();
+  }catch(e){ /* offline — the form still takes pianos by hand */ }
+  finally{ seedFromCalendar.busy=false; }
+}
 function seedItems(){
   // seed from last week's carry-overs, once per week per tech
   if(!ME) return;
   const seededKey=itemsKey()+".seeded";
   if(localStorage.getItem(seededKey)) return;
+  if(calSeedOn()){ seedFromCalendar(seededKey); return; }   // tuners: this week's calendar, no carry-overs
   const prev=new Date(reportFri()); prev.setDate(prev.getDate()-7);
   const last=DATA.entries.find(e=>e.tech===ME&&weekKeyOf(e.date)===weekKeyOf(iso(prev)));
   const items=getItems();
