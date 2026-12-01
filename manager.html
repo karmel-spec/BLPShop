@@ -1759,6 +1759,8 @@ let RQ={rows:null,loading:false,f:{type:"",status:"",who:"",q:""}};
 // reachable through the status dropdown, and a text search digs through
 // closed history too. "Texted for info" = open, waiting on the requester.
 const rqClosed=x=>x.status==="Tested"||x.status==="Archived"||x.status==="Resolved"||x.status==="Duplicate"||x.status==="Declined";
+// a request's pictures (several since 12/1 — screenshots[]; older rows just screenshot)
+function rqShots(x){return (x&&x.screenshots&&x.screenshots.length?x.screenshots:String((x&&x.screenshot)||"").split(/\s+/)).filter(u=>/^https?:\/\//.test(u));}
 function rqFiltered(){
   const f=RQ.f;
   return (RQ.rows||[]).filter(x=>
@@ -1797,7 +1799,7 @@ function rqPrint(){
 }
 function rqCsv(){
   const q=x=>'"'+String(x??"").replace(/"/g,'""')+'"';
-  const body=rqFiltered().map(x=>[x.id,x.date,x.who,x.type,x.text,x.context,x.screenshot,x.status,x.statusBy,x.statusAt].map(q).join(","));
+  const body=rqFiltered().map(x=>[x.id,x.date,x.who,x.type,x.text,x.context,rqShots(x).join(" "),x.status,x.statusBy,x.statusAt].map(q).join(","));
   const blob=new Blob(["ID,Date,Who,Type,Request,Context,Screenshot,Status,Status By,Status At\n"+body.join("\n")],{type:"text/csv"});
   const a=document.createElement("a");
   a.href=URL.createObjectURL(blob); a.download="blp-app-requests.csv"; a.click();
@@ -1882,7 +1884,7 @@ function renderRequests(){
           <span class="rqid">${esc(x.id)}</span>
           <b>${ICONS[x.type]||"💡"} ${esc(x.who)}</b>
           <span class="lite">${esc((x.date||"").slice(0,10))}${x.context?" · "+esc(x.context):""}</span>
-          ${x.screenshot?`<a class="rqshot" target="_blank" rel="noopener" href="${esc(x.screenshot)}">📷 screenshot</a>`:""}
+          ${rqShots(x).map((u,k,l)=>`<a class="rqshot" target="_blank" rel="noopener" href="${esc(u)}">📷 ${l.length>1?"picture "+(k+1):"screenshot"}</a>`).join(" ")}
           <button class="rqcopy" data-id="${esc(x.id)}">📋 Copy for Claude</button>
           <button class="rqcopy rqsmsbtn" data-id="${esc(x.id)}">💬 Text ${esc((x.who||"").split(" ")[0])}</button>
         </div>
@@ -1923,7 +1925,7 @@ function renderRequests(){
   v.querySelectorAll(".rqst").forEach(b=>b.onclick=()=>{ if(!b.classList.contains("on")) rqSetStatus(b.dataset.id,b.dataset.st,b); });
   v.querySelectorAll(".rqcopy:not(.rqsmsbtn)").forEach(b=>b.onclick=async()=>{
     const x=(RQ.rows||[]).find(r=>r.id===b.dataset.id); if(!x) return;
-    const brief=`App request ${x.id} (${x.type}) from ${x.who}, ${x.date.slice(0,10)}:\n"${x.text}"\nContext: ${x.context||"—"}${x.screenshot?"\nScreenshot: "+x.screenshot:""}`;
+    const brief=`App request ${x.id} (${x.type}) from ${x.who}, ${x.date.slice(0,10)}:\n"${x.text}"\nContext: ${x.context||"—"}${rqShots(x).length>1?"\nScreenshots:\n"+rqShots(x).map((u,k)=>"  "+(k+1)+". "+u).join("\n"):rqShots(x).length?"\nScreenshot: "+rqShots(x)[0]:""}`;
     await navigator.clipboard.writeText(brief);
     b.textContent="✓ copied"; setTimeout(()=>{b.textContent="📋 Copy for Claude";},1500);
   });
