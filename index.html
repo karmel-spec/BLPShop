@@ -217,6 +217,14 @@
   .notice{margin-top:14px;border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:6px;padding:12px 15px;font-size:13.5px;color:#57524b;line-height:1.55;background:#fffdf7}
   .notice.err{border-left-color:var(--red);background:#fdf7f7}
   .notice.ok{border-left-color:var(--good);background:#f7fbf8}
+  /* phase-advance check before submit (12/3) */
+  .pabox .parow{border:1px solid var(--line);border-radius:8px;background:#fff;padding:10px 12px;margin:10px 0}
+  .pabox .parow .pawhere{display:block;font-size:12.5px;color:#6f6a63;margin:2px 0 8px}
+  .pabox .parow a.btn2{display:inline-block;text-decoration:none;font-size:13px;padding:8px 12px;margin-bottom:8px}
+  .pabox .parow select,.pabox .parow input{display:block;width:100%;box-sizing:border-box;font-size:13.5px;padding:8px;border:1px solid #c9c4bb;border-radius:6px;background:#fff;margin-top:6px}
+  .pabox .parow input[hidden]{display:none}
+  .pabox .pabtns{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+  .pabox .pabtns .btn:disabled{opacity:.45}
   .notice code{background:var(--line-soft);border-radius:3px;padding:1px 5px;font-size:12px}
   .lastweek{margin-top:16px;font-size:13.5px;color:var(--mut);line-height:1.55}
   .lastweek b{color:var(--ink)}
@@ -732,6 +740,17 @@ const I18N = {
   copy_sheet:["Copy for spreadsheet","Copiar para la hoja"],
   submit:["Submit weekly report","Enviar reporte semanal"],
   submitting:["Submitting…","Enviando…"],
+  pa_checking:["Checking the piano cards…","Revisando las tarjetas de los pianos…"],
+  pa_head:["<b>Before you submit…</b> these pianos are marked ✓ Completed, but their card has not moved on. Advance each one in the Store Map, or pick why it stays.","<b>Antes de enviar…</b> estos pianos están marcados ✓ Terminado, pero su tarjeta no ha avanzado. Avanza cada uno en el Store Map, o elige por qué se queda."],
+  pa_still:["still in","sigue en"],
+  pa_keytops:["Keytops are not marked <b>Done</b> on the card — take the keytop photo and set Keytops → Done","Las teclas no están marcadas <b>Done</b> en la tarjeta — toma la foto y pon Keytops → Done"],
+  pa_open:["Open its card in the Store Map ↗","Abrir su tarjeta en el Store Map ↗"],
+  pa_pick:["…or pick why it stays as it is","…o elige por qué se queda así"],
+  pa_other:["Other — write it","Otra — escríbela"],
+  pa_other_ph:["why is it staying?","¿por qué se queda?"],
+  pa_recheck:["↻ I updated the cards — check again","↻ Ya actualicé las tarjetas — revisar otra vez"],
+  pa_clear:["<b>All set</b> — every completed piano has moved on. Tap <b>Submit weekly report</b>.","<b>Listo</b> — todos los pianos terminados ya avanzaron. Toca <b>Enviar reporte semanal</b>."],
+  pa_kt_note:["You will get a reminder at tomorrow's clock-in for the keytop photo.","Mañana al registrar tu entrada recibirás un recordatorio de la foto de las teclas."],
   pick_first:["Pick your name in the sidebar first.","Primero elige tu nombre en la barra lateral."],
   add_first:["Add at least one work item or a note first.","Agrega al menos una tarea o una nota primero."],
   submitted_ok:["<b>Submitted.</b> Your report is on the sheet in the %1 column.","<b>Enviado.</b> Tu reporte está en la hoja, en la columna %1."],
@@ -2195,7 +2214,9 @@ function composeText(){
     const days=it.status!=="done"&&parseFloat(it.days)>=0&&it.days!==""?` (${parseFloat(it.days)} day${parseFloat(it.days)===1?"":"s"} to finish)`:"";
     const st=it.status==="done"?"DONE":it.status==="part"?"PARTLY DONE":it.status==="carry"?"CONTINUE NEXT WEEK":"NOT STARTED";
     const notes=String(it.notes||"").replace(/\s*\n+\s*/g," ").trim();
-    return `${it.piano}${it.kind?` (${it.kind})`:""} — ${st}${days}${notes?` — ${notes}`:""}`;
+    // the reason given at the phase-advance check (12/3) — after the status, so the line still parses
+    const why=it.status==="done"&&it.paWhy?` — ${it.paKind==="keytops"?"keytops not marked done":"phase not advanced"}: ${String(it.paWhy).replace(/\s+/g," ").trim()}`:"";
+    return `${it.piano}${it.kind?` (${it.kind})`:""} — ${st}${days}${notes?` — ${notes}`:""}${why}`;
   });
   const extra=($("#extraNotes").value||"").trim();
   return [lines.join("\n"),extra].filter(Boolean).join("\n\n");
@@ -2212,8 +2233,167 @@ $("#copyBtn").onclick=async()=>{
   $("#copyBtn").textContent=t("copied");
   setTimeout(()=>$("#copyBtn").textContent=t("copy_sheet"),1600);
 };
-$("#submitBtn").onclick=async()=>{
-  const text=composeText().trim();
+/* ── Phase-advance check before submit (Mark 12/2–12/3) ──────────────────────
+   A piano marked ✓ Completed whose card is still in the phase the tech was
+   working gets a prompt before the report goes in: open the card in the Store
+   Map (checklist, mini-QC request or phase change live there), or pick a
+   reason, which rides on that piano's report line. Everyone except Doris.
+   "The phase they were working" = the phase on that week's calendar block for
+   the piano; with no block that names a phase, a phase they clocked on it that
+   week; with neither, no prompt. A pending mini-QC counts as advanced — the
+   phase only moves when the inspector passes it. Hardware Queue items and
+   pianos in a sale / waiting state never prompt.
+   Keytop techs (Marcelo) get the keytop version instead: Keytops must read
+   Done on the card (the card asks for the photo when Done is picked). They can
+   continue with a reason and get one reminder at the next morning's clock-in.
+   A failed lookup never holds a report: no answer → the report just sends. */
+const PA_SKIP_TECHS=["doris"];
+const PA_KEYTOP_TECHS=["marcelo"];
+const PA_SB="https://ismacawxfvvllfinibbf.supabase.co", PA_SBK="sb_publishable_MamcjSX0CHTdYlpKDWSkmQ_-nbuQ1z-";
+const PA_KT_API="https://blpsalesapp.netlify.app/.netlify/functions/keytop-reminder";
+const PA_IDLE=/^(waiting|in queue|paused|for sale|sale pending|sold|delivered|out on rental|rental|post sale|player piano work)/i;
+const PA_WHY=[
+  ["My part is done — the phase itself is not finished","Mi parte está lista — la fase todavía no termina"],
+  ["Waiting on a part, a decision or another department","Esperando una pieza, una decisión u otro departamento"],
+  ["A manager asked me to leave it in this phase","Un gerente me pidió dejarlo en esta fase"],
+];
+const PA_WHY_KT=[
+  ["I will take the photo and mark it done tomorrow morning","Tomaré la foto y lo marcaré mañana temprano"],
+  ["The keytop work on this piano is not finished yet","El trabajo de teclas de este piano todavía no termina"],
+  ["The keytop work on this piano is not mine","El trabajo de teclas de este piano no es mío"],
+];
+const paFirst=()=>String(ME||"").trim().split(/\s+/)[0].toLowerCase();
+const paKeytopTech=()=>PA_KEYTOP_TECHS.includes(paFirst());
+const paNorm=x=>String(x||"").toLowerCase().replace(/&/g," and ").replace(/[^a-z0-9]+/g," ").trim()
+  .split(" ").map(w=>w.length>4?w.replace(/(ing|es|e|s)$/,""):w).join(" ");
+const paTechEq=(a,b)=>{ const x=String(a||"").trim().toLowerCase().split(/\s+/), y=String(b||"").trim().toLowerCase().split(/\s+/);
+  return !!x[0]&&x[0]===y[0]&&(x.length<2||y.length<2||x[x.length-1]===y[y.length-1]); };
+// the serial on a report item ("Steinway 451912", "Kawai K80755"): its last word that carries digits
+function paItemSerial(it){
+  const toks=String(it.piano||"").split(/\s+/).map(w=>w.replace(/^[#(]+|[),.;:]+$/g,"")).filter(w=>/\d{3,}/.test(w));
+  return toks.length?toks[toks.length-1]:"";
+}
+function paFindPiano(pianos,serial){
+  const s=String(serial||"").trim().toLowerCase(); if(!s) return null;
+  let hits=pianos.filter(p=>String(p.serial||"").trim().toLowerCase()===s);
+  if(!hits.length){ const d=s.replace(/\D/g,""); if(d.length>=4) hits=pianos.filter(p=>String(p.serial||"").replace(/\D/g,"")===d); }
+  return hits.find(p=>p.active)||null;
+}
+const paJson=(u,o,ms)=>{ const c=new AbortController(); const tm=setTimeout(()=>c.abort(),ms||12000);
+  return fetch(u,{...(o||{}),signal:c.signal}).then(r=>r.json()).finally(()=>clearTimeout(tm)); };
+// which pianos would be asked about — pure, given the three reads (so it can be checked on its own)
+function paDecide(items,pianos,events,tl,opts){
+  const keytop=!!(opts&&opts.keytop), me=(opts&&opts.me)||ME, monMs=(opts&&opts.monMs)||0;
+  const known=new Set(pianos.map(p=>paNorm(p.phase)).filter(Boolean).concat(STAGES.map(x=>paNorm(x[1]))));
+  const isPhaseWord=w=>{ const n=paNorm(w); return !!n&&(known.has(n)||n==="tun"||n==="tuning"||[...known].some(k=>k.startsWith(n+" "))); };
+  const out=[];
+  items.forEach(it=>{
+    if(it.status!=="done"||/^hardware queue$/i.test(String(it.kind||"").trim())) return;
+    const p=paFindPiano(pianos,paItemSerial(it)); if(!p) return;
+    const cur=String(p.phase||"").trim();
+    if(keytop){
+      const plan=String((p.logExtras||{})["REQUESTED WHITE KEYTOP PLAN"]||"");
+      if(/^(done|not needed)$/i.test(String(p.keytopStatus||"").trim())||/no key service/i.test(plan)) return;
+      out.push({id:it.id,label:it.piano,serial:p.serial,kind:"keytops",phase:cur}); return;
+    }
+    if(!cur||PA_IDLE.test(cur)) return;
+    const same=w=>{ const n=paNorm(w), c=paNorm(cur); return !!n&&(n===c||c.startsWith(n+" ")||(/^tun(ing)?$/.test(n)&&/^(1st|2nd) tuning$/i.test(cur))); };
+    const works=(events||[]).filter(ev=>ev&&!ev.allDay&&ev.title&&!/cancel/i.test(ev.title)).map(ev=>calPiano(ev.title))
+      .filter(c=>c&&paFindPiano(pianos,c.serial)===p)
+      .map(c=>String(c.work||"").replace(/\([^)]*\)/g," ").replace(/\s*–\s*(?:Renner|Abel)\b[^–]*$/i," ").replace(/\s+/g," ").trim())
+      .filter(isPhaseWord);
+    let stuck=false;
+    if(works.length) stuck=works.some(same);
+    else stuck=(tl||[]).some(r=>r&&!r.voided&&r.phase&&paTechEq(r.tech,me)&&new Date(r.start).getTime()>=monMs
+      &&paFindPiano(pianos,r.serial)===p&&paNorm(r.phase)===paNorm(cur));
+    if(stuck) out.push({id:it.id,label:it.piano,serial:p.serial,kind:"phase",phase:cur});
+  });
+  return out;
+}
+async function paPending(){
+  const first=paFirst();
+  if(!first||PA_SKIP_TECHS.includes(first)||!CONFIG.STORE_MAP_API) return [];
+  const items=getItems();
+  if(!items.some(it=>it.status==="done")) return [];
+  const keytop=paKeytopTech();
+  const fri=reportFri(), mon=mondayOf(fri), sat=new Date(fri); sat.setDate(sat.getDate()+1);
+  const days=Math.min(60,Math.max(8,Math.ceil((Date.now()-mon.getTime())/86400000)+2));
+  const [data,cal,clk]=await Promise.all([
+    paJson(CONFIG.STORE_MAP_API+"?fresh=1",null,20000),
+    keytop?null:paJson(`${CONFIG.STORE_MAP_BRIDGE}?${new URLSearchParams({fn:"calevents",key:"pianoman",cal:ME,from:mon.toISOString(),to:sat.toISOString()})}`,{redirect:"follow"},15000).catch(()=>null),
+    keytop?null:paJson(`https://blpsalesapp.netlify.app/.netlify/functions/clock-history?key=pianoman&days=${days}`,null,12000).catch(()=>null),
+  ]);
+  const pianos=(data&&data.pianos)||[];
+  if(!pianos.length) return [];
+  let list=paDecide(items,pianos,cal&&cal.ok?cal.events:[],clk&&clk.tl||[],{keytop,me:ME,monMs:mon.getTime()});
+  // a mini-QC already requested for that phase = the tech's part is done
+  const hq={apikey:PA_SBK,Authorization:"Bearer "+PA_SBK};
+  const waiting=await Promise.all(list.map(x=>x.kind!=="phase"?false:
+    paJson(`${PA_SB}/rest/v1/qc_requests?serial=eq.${encodeURIComponent(x.serial)}&phase=eq.${encodeURIComponent(x.phase)}&status=eq.pending&select=id&limit=1`,{headers:hq},8000)
+      .then(r=>Array.isArray(r)&&r.length>0).catch(()=>false)));
+  list=list.filter((x,i)=>!waiting[i]);
+  // a reason from an earlier try stays only while it still applies
+  const ids=new Map(list.map(x=>[String(x.id),x])); let changed=false;
+  items.forEach(it=>{ const x=ids.get(String(it.id));
+    if(it.paWhy&&(!x||x.kind!==it.paKind||x.phase!==it.paPhase)){ delete it.paWhy; delete it.paKind; delete it.paPhase; changed=true; } });
+  if(changed){ localStorage.setItem(itemsKey(),JSON.stringify(items)); updatePreview(); }
+  return list;
+}
+function paShow(list){
+  const box=$("#submitNotice");
+  const items=getItems();
+  const mapUrl=String(CONFIG.STORE_MAP_API).replace(/\/api\/data.*$/,"");
+  box.innerHTML=`<div class="notice err pabox">${t("pa_head")}
+    ${list.map(x=>{ const it=items.find(i=>String(i.id)===String(x.id))||{}; const opts=x.kind==="keytops"?PA_WHY_KT:PA_WHY;
+      const picked=it.paWhy||""; const known=opts.some(w=>w[0]===picked);
+      return `<div class="parow" data-id="${esc(String(x.id))}">
+        <b>${esc(x.label)}</b>
+        <span class="pawhere">${x.kind==="keytops"?t("pa_keytops"):`${t("pa_still")} <b>${esc(x.phase)}</b>`}</span>
+        <a class="btn2" target="_blank" rel="noopener" href="${esc(mapUrl)}/#piano=${encodeURIComponent(x.serial)}">${t("pa_open")}</a>
+        <select class="pawhy"><option value="">${t("pa_pick")}</option>
+          ${opts.map(w=>`<option value="${esc(w[0])}"${picked===w[0]?" selected":""}>${esc(w[LANG==="es"?1:0])}</option>`).join("")}
+          <option value="other"${picked&&!known?" selected":""}>${t("pa_other")}</option></select>
+        <input class="paother" maxlength="160" placeholder="${t("pa_other_ph")}" value="${picked&&!known?esc(picked):""}"${picked&&!known?"":" hidden"}>
+      </div>`; }).join("")}
+    ${list.some(x=>x.kind==="keytops")?`<div style="font-size:12.5px;color:#6f6a63">${t("pa_kt_note")}</div>`:""}
+    <div class="pabtns"><button class="btn2 paRecheck">${t("pa_recheck")}</button><button class="btn paSend" disabled>${t("submit")}</button></div></div>`;
+  const why=row=>{ const v=row.querySelector(".pawhy").value; return v==="other"?row.querySelector(".paother").value.trim():v; };
+  const save=()=>{ const all=getItems();
+    box.querySelectorAll(".parow").forEach(row=>{ const x=list.find(l=>String(l.id)===row.dataset.id); const it=all.find(i=>String(i.id)===row.dataset.id); if(!x||!it) return;
+      const w=why(row); if(w.length>=3){ it.paWhy=w; it.paKind=x.kind; it.paPhase=x.phase; } else { delete it.paWhy; delete it.paKind; delete it.paPhase; } });
+    localStorage.setItem(itemsKey(),JSON.stringify(all)); updatePreview(); };
+  const sync=()=>{ box.querySelectorAll(".parow").forEach(row=>{ row.querySelector(".paother").hidden=row.querySelector(".pawhy").value!=="other"; });
+    box.querySelector(".paSend").disabled=[...box.querySelectorAll(".parow")].some(row=>why(row).length<3); };
+  box.querySelectorAll(".pawhy").forEach(el=>el.onchange=sync);
+  box.querySelectorAll(".paother").forEach(el=>el.oninput=sync);
+  sync();
+  // looking again never sends the report by itself — with nothing left it says so and Submit is theirs to tap
+  box.querySelector(".paRecheck").onclick=async()=>{
+    if(paShow.busy) return;
+    save(); paShow.busy=true;
+    const rb=box.querySelector(".paRecheck"); rb.disabled=true; rb.textContent=t("pa_checking");
+    let pend=null; try{ pend=await paPending(); }catch(e){ pend=null; }
+    paShow.busy=false;
+    if(pend===null){ rb.disabled=false; rb.textContent=t("pa_recheck"); return; }
+    if(pend.length) paShow(pend); else box.innerHTML=`<div class="notice ok">${t("pa_clear")}</div>`;
+  };
+  box.querySelector(".paSend").onclick=()=>{ save(); submitReport(true,list); };
+  box.querySelector(".pabox").scrollIntoView({behavior:"smooth",block:"center"});
+}
+// back from the Store Map tab → look again, so an advanced piano drops off the list by itself
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState!=="visible") return;
+  const b=document.querySelector("#submitNotice .paRecheck"); if(b&&!paShow.busy) b.click(); });
+// keytop techs: what is still open goes to the next morning's clock-in reminder (one list per tech)
+function paKeytopFollowUp(pend){
+  if(!paKeytopTech()) return;
+  const all=getItems(); const d=new Date();
+  const day=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+  const items=(pend||[]).filter(x=>x.kind==="keytops").map(x=>({serial:x.serial,label:x.label,reason:(all.find(i=>String(i.id)===String(x.id))||{}).paWhy||""}));
+  fetch(PA_KT_API,{method:"POST",headers:{"content-type":"text/plain"},body:JSON.stringify({key:"pianoman",op:"set",tech:ME,day,items})}).catch(()=>{});
+}
+$("#submitBtn").onclick=()=>submitReport(false);
+async function submitReport(paOk,paList){
+  let text=composeText().trim();
   if(!ME){ $("#submitNotice").innerHTML=`<div class="notice err">${t("pick_first")} ${inlineWhoHTML()}</div>`; wireInlineWho($("#submitNotice")); return; }
   if(!text){ $("#submitNotice").innerHTML=`<div class="notice err">${t("add_first")}</div>`; return; }
   const unpicked=getItems().filter(it=>!["done","carry","part"].includes(it.status));
@@ -2224,6 +2404,17 @@ $("#submitBtn").onclick=async()=>{
     return;
   }
   WR_NEEDPICK=false;
+  // phase-advance check (12/3): cards that have not moved on get a prompt first
+  if(!paOk){
+    if(paShow.busy) return;
+    paShow.busy=true;
+    const b0=$("#submitBtn"); b0.disabled=true; b0.textContent=t("pa_checking");
+    let pend=[]; try{ pend=await paPending(); }catch(e){ pend=[]; }
+    b0.disabled=false; b0.textContent=t("submit"); paShow.busy=false;
+    if(pend.length){ paShow(pend); return; }
+    paList=[];
+    text=composeText().trim();
+  }
   if(!CONFIG.APPS_SCRIPT_URL){
     $("#copyBtn").hidden=false;
     $("#submitNotice").innerHTML=`<div class="notice">Submission endpoint not configured yet — use <b>Copy for spreadsheet</b> and paste into your ${fmtShort(iso(reportFri()))} cell on the <a href="${CONFIG.SHEET_URL}" target="_blank" rel="noreferrer">sheet</a>.</div>`;
@@ -2244,6 +2435,7 @@ $("#submitBtn").onclick=async()=>{
     const out=await r.json();
     if(!out.ok) throw new Error(out.error||"unknown error");
     try{ localStorage.setItem(sentKey,text); }catch(e){}
+    paKeytopFollowUp(paList);
     $("#copyBtn").hidden=true;
     $("#submitNotice").innerHTML=`<div class="notice ok">${t(out.duplicate?"submitted_dup":out.updated?"submitted_upd":"submitted_ok",fmtShort(iso(reportFri())))}</div>`;
     if(!out.duplicate&&!out.updated) DATA.entries.push({tech:ME,date:iso(reportFri()),week:null,year:new Date().getFullYear(),gid:"live",text});
